@@ -29,8 +29,8 @@ jobs:
           SDK_ROOT="$RUNNER_TEMP/android-sdk"
           mkdir -p "$SDK_ROOT/cmdline-tools" "$RUNNER_TEMP/android-cmdline-tools"
           curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" \
-            -o "$RUNNER_TEMP/android-commandline-tools.zip"
-          unzip -q "$RUNNER_TEMP/android-commandline-tools.zip" -d "$RUNNER_TEMP/android-cmdline-tools"
+            -o "$RUNNER_TEMP/android-commandlinetools.zip"
+          unzip -q "$RUNNER_TEMP/android-commandlinetools.zip" -d "$RUNNER_TEMP/android-cmdline-tools"
           mkdir -p "$SDK_ROOT/cmdline-tools/latest"
           cp -R "$RUNNER_TEMP/android-cmdline-tools/cmdline-tools/." "$SDK_ROOT/cmdline-tools/latest/"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
@@ -52,74 +52,48 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Locate or extract EKA-PUSPITAWATI source
+      - name: Locate EKA-PUSPITAWATI project
         shell: bash
         run: |
           set -euo pipefail
-          echo "Repository root: $GITHUB_WORKSPACE"
-          echo "Repository contents:"
-          ls -la
-
-          find_settings() {
-            find "$GITHUB_WORKSPACE" \
-              -path "$GITHUB_WORKSPACE/.git" -prune -o \
-              -path "$GITHUB_WORKSPACE/.github" -prune -o \
-              -type f \( -name settings.gradle.kts -o -name settings.gradle \) \
-              -print -quit
-          }
-
-          SETTINGS_FILE="$(find_settings || true)"
-
+          SETTINGS_FILE="$(find "$GITHUB_WORKSPACE" -path "$GITHUB_WORKSPACE/.git" -prune -o -path "$GITHUB_WORKSPACE/.github" -prune -o -type f \( -name settings.gradle.kts -o -name settings.gradle \) -print -quit)"
           if [ -z "$SETTINGS_FILE" ]; then
-            SOURCE_ZIP="$(find "$GITHUB_WORKSPACE" -maxdepth 2 -type f \
-              -iname 'EKA-PUSPITAWATI-*.zip' -print -quit)"
+            SOURCE_ZIP="$(find "$GITHUB_WORKSPACE" -maxdepth 2 -type f -iname 'EKA-PUSPITAWATI-*.zip' -print -quit)"
             if [ -z "$SOURCE_ZIP" ]; then
-              echo "::error::ZIP sumber EKA-PUSPITAWATI tidak ditemukan di root repository."
-              echo "Unggah ZIP EKA-PUSPITAWATI-REVISI-78-GITHUB-READY.zip ke root repository."
+              echo "::error::Project EKA-PUSPITAWATI tidak ditemukan."
               exit 1
             fi
-
-            echo "Extracting source: $SOURCE_ZIP"
             unzip -oq "$SOURCE_ZIP" -d "$GITHUB_WORKSPACE"
-            SETTINGS_FILE="$(find_settings || true)"
+            SETTINGS_FILE="$(find "$GITHUB_WORKSPACE" -path "$GITHUB_WORKSPACE/.git" -prune -o -path "$GITHUB_WORKSPACE/.github" -prune -o -type f \( -name settings.gradle.kts -o -name settings.gradle \) -print -quit)"
           fi
-
-          if [ -z "$SETTINGS_FILE" ]; then
-            echo "::error::settings.gradle(.kts) tidak ditemukan setelah ekstraksi ZIP."
-            echo "Struktur folder hasil ekstraksi:"
-            find "$GITHUB_WORKSPACE" -maxdepth 5 -type d -print | head -200
-            exit 1
-          fi
-
+          test -n "$SETTINGS_FILE"
           PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
-          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
-            echo "::error::app/build.gradle.kts tidak ditemukan pada $PROJECT_DIR"
-            exit 1
-          fi
-
-          echo "Project Gradle ditemukan: $PROJECT_DIR"
+          test -f "$PROJECT_DIR/app/build.gradle.kts"
           echo "EKA_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project: $PROJECT_DIR"
 
-      - name: Run unit tests and build Release APK
+      - name: Run tests and build signed Debug APK
         shell: bash
         run: |
           set -euo pipefail
           cd "$EKA_PROJECT_DIR"
-          gradle --version
-          gradle --no-daemon clean testDebugUnitTest assembleRelease --stacktrace
+          gradle --no-daemon clean testDebugUnitTest assembleDebug --stacktrace
 
-      - name: Verify APK
+      - name: Verify APK signature and package
         shell: bash
         run: |
           set -euo pipefail
-          APK="$EKA_PROJECT_DIR/app/build/outputs/apk/release/app-release-unsigned.apk"
+          APK="$EKA_PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
+          APKSIGNER="$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner"
+          "$APKSIGNER" verify --verbose "$APK"
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt" dump badging "$APK" | head -n 5
           ls -lh "$APK"
           sha256sum "$APK"
 
-      - name: Upload APK Release
+      - name: Upload installable Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: EKA-PUSPITAWATI-APK-RELEASE-UNSIGNED
-          path: ${{ env.EKA_PROJECT_DIR }}/app/build/outputs/apk/release/app-release-unsigned.apk
+          name: EKA-PUSPITAWATI-APK-DEBUG-SIGNED
+          path: ${{ env.EKA_PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
